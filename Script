@@ -1,0 +1,270 @@
+#!/bin/sh
+
+# ============================================================
+# UNIVERSIDAD GALILEO
+# LABORATORIO No. 3 - VALIDACION RAPIDA DE CACTI
+# Primera parte: Validacion automatica por CLI (50 puntos)
+# Segunda parte: Validacion visual por el docente (50 puntos)
+#
+# Autor: VM
+# Carnet: 123456789
+# Servidor esperado: X.X.X.X
+# Compatible con /bin/sh
+# ============================================================
+
+NOMBRE="Alumno Galileo"
+CARNET="123456789"
+IP_ESPERADA="X.X.X.X"
+
+PUNTAJE=0
+MAXIMO=50
+
+LINEA="============================================================"
+
+mostrar_resultado() {
+    DESCRIPCION="$1"
+    OBTENIDO="$2"
+    MAX_PUNTOS="$3"
+    ESTADO="$4"
+
+    if [ "$ESTADO" = "OK" ]; then
+        printf '[OK]   %-42s (%2s/%2s)\n' "$DESCRIPCION" "$OBTENIDO" "$MAX_PUNTOS"
+    else
+        printf '[FAIL] %-42s (%2s/%2s)\n' "$DESCRIPCION" "$OBTENIDO" "$MAX_PUNTOS"
+    fi
+}
+
+sumar_ok() {
+    DESCRIPCION="$1"
+    PUNTOS="$2"
+
+    PUNTAJE=$((PUNTAJE + PUNTOS))
+    mostrar_resultado "$DESCRIPCION" "$PUNTOS" "$PUNTOS" "OK"
+}
+
+sumar_fail() {
+    DESCRIPCION="$1"
+    PUNTOS="$2"
+
+    mostrar_resultado "$DESCRIPCION" "0" "$PUNTOS" "FAIL"
+}
+
+servicio_activo() {
+    systemctl is-active --quiet "$1" 2>/dev/null
+}
+
+comando_existe() {
+    command -v "$1" >/dev/null 2>&1
+}
+
+echo "$LINEA"
+echo "                 UNIVERSIDAD GALILEO"
+echo "          LABORATORIO No. 3 - CACTI"
+echo "$LINEA"
+echo "Estudiante : $NOMBRE"
+echo "Carnet     : $CARNET"
+echo "Servidor   : $IP_ESPERADA"
+echo "Fecha      : $(date)"
+echo "$LINEA"
+echo
+
+# ------------------------------------------------------------
+# 1. DIRECCION IP - 2 PUNTOS
+# ------------------------------------------------------------
+if hostname -I 2>/dev/null | tr ' ' '\n' | grep -qx "$IP_ESPERADA"; then
+    sumar_ok "Direccion IP correcta" 2
+else
+    sumar_fail "Direccion IP correcta" 2
+fi
+
+# ------------------------------------------------------------
+# 2. APACHE - 5 PUNTOS
+# ------------------------------------------------------------
+if servicio_activo apache2; then
+    sumar_ok "Apache activo" 5
+else
+    sumar_fail "Apache activo" 5
+fi
+
+# ------------------------------------------------------------
+# 3. MARIADB - 5 PUNTOS
+# ------------------------------------------------------------
+if servicio_activo mariadb; then
+    sumar_ok "MariaDB activa" 5
+else
+    sumar_fail "MariaDB activa" 5
+fi
+
+# ------------------------------------------------------------
+# 4. PHP + PHP-SNMP - 5 PUNTOS
+# ------------------------------------------------------------
+PHP_OK=0
+
+if comando_existe php; then
+    if php -m 2>/dev/null | grep -qi '^snmp$'; then
+        PHP_OK=1
+    fi
+fi
+
+if [ "$PHP_OK" -eq 1 ]; then
+    sumar_ok "PHP y extension PHP-SNMP" 5
+else
+    sumar_fail "PHP y extension PHP-SNMP" 5
+fi
+
+# ------------------------------------------------------------
+# 5. SNMP ACTIVO Y CONSULTA FUNCIONAL - 10 PUNTOS
+# ------------------------------------------------------------
+SNMP_OK=0
+SNMP_DESTINO=""
+SNMP_COMUNIDAD=""
+
+if servicio_activo snmpd && comando_existe snmpget; then
+    for DESTINO in "$IP_ESPERADA" 127.0.0.1 localhost ::1; do
+        if snmpget -v2c -c public -t 1 -r 0 \
+            "$DESTINO" 1.3.6.1.2.1.1.3.0 >/dev/null 2>&1; then
+            SNMP_OK=1
+            SNMP_DESTINO="$DESTINO"
+            SNMP_COMUNIDAD="public"
+            break
+        fi
+
+        if snmpget -v2c -c cacti -t 1 -r 0 \
+            "$DESTINO" 1.3.6.1.2.1.1.3.0 >/dev/null 2>&1; then
+            SNMP_OK=1
+            SNMP_DESTINO="$DESTINO"
+            SNMP_COMUNIDAD="cacti"
+            break
+        fi
+    done
+fi
+
+if [ "$SNMP_OK" -eq 1 ]; then
+    sumar_ok "SNMP activo y consulta funcional" 10
+else
+    sumar_fail "SNMP activo y consulta funcional" 10
+fi
+
+# ------------------------------------------------------------
+# 6. CACTI INSTALADO - 5 PUNTOS
+# ------------------------------------------------------------
+if dpkg-query -W -f='${Status}' cacti 2>/dev/null | \
+    grep -q "install ok installed"; then
+    sumar_ok "Cacti instalado correctamente" 5
+else
+    sumar_fail "Cacti instalado correctamente" 5
+fi
+
+# ------------------------------------------------------------
+# 7. BASE DE DATOS CACTI - 5 PUNTOS
+# ------------------------------------------------------------
+BD_OK=0
+
+if comando_existe mysql; then
+    if sudo mysql -N -e \
+        "SELECT SCHEMA_NAME FROM INFORMATION_SCHEMA.SCHEMATA WHERE SCHEMA_NAME='cacti';" \
+        2>/dev/null | grep -qx "cacti"; then
+        BD_OK=1
+    fi
+fi
+
+if [ "$BD_OK" -eq 1 ]; then
+    sumar_ok "Base de datos Cacti disponible" 5
+else
+    sumar_fail "Base de datos Cacti disponible" 5
+fi
+
+# ------------------------------------------------------------
+# 8. POLLER CONFIGURADO - 8 PUNTOS
+# ------------------------------------------------------------
+POLLER_OK=0
+POLLER=""
+
+for RUTA in \
+    /usr/share/cacti/site/poller.php \
+    /usr/share/cacti/poller.php \
+    /var/www/html/cacti/poller.php
+do
+    if [ -f "$RUTA" ]; then
+        POLLER="$RUTA"
+        break
+    fi
+done
+
+if [ -n "$POLLER" ]; then
+    if [ -f /etc/cron.d/cacti ] || \
+       grep -Rqs "poller.php" /etc/cron.d /etc/crontab 2>/dev/null; then
+        POLLER_OK=1
+    fi
+fi
+
+if [ "$POLLER_OK" -eq 1 ]; then
+    sumar_ok "Poller y tarea programada" 8
+else
+    sumar_fail "Poller y tarea programada" 8
+fi
+
+# ------------------------------------------------------------
+# 9. RRD ACTUALIZADO RECIENTEMENTE - 5 PUNTOS
+# ------------------------------------------------------------
+RRD_OK=0
+RRD_FILE=""
+
+RRD_FILE=$(find \
+    /var/lib/cacti \
+    /usr/share/cacti/site/rra \
+    /var/www/html/cacti/rra \
+    -type f -name '*.rrd' 2>/dev/null | head -n 1)
+
+if [ -n "$RRD_FILE" ] && comando_existe rrdtool; then
+    LAST_UPDATE=$(rrdtool last "$RRD_FILE" 2>/dev/null)
+
+    case "$LAST_UPDATE" in
+        ''|*[!0-9]*)
+            RRD_OK=0
+            ;;
+        *)
+            AHORA=$(date +%s)
+            EDAD=$((AHORA - LAST_UPDATE))
+
+            if [ "$EDAD" -ge 0 ] && [ "$EDAD" -le 600 ]; then
+                RRD_OK=1
+            fi
+            ;;
+    esac
+fi
+
+if [ "$RRD_OK" -eq 1 ]; then
+    sumar_ok "RRD actualizado recientemente" 5
+else
+    sumar_fail "RRD actualizado recientemente" 5
+fi
+
+# ------------------------------------------------------------
+# RESULTADO FINAL
+# ------------------------------------------------------------
+echo
+echo "$LINEA"
+printf 'PUNTAJE AUTOMATICO: %d / %d\n' "$PUNTAJE" "$MAXIMO"
+echo "$LINEA"
+
+if [ "$PUNTAJE" -eq "$MAXIMO" ]; then
+    echo "RESULTADO: APROBADA LA PRIMERA PARTE"
+elif [ "$PUNTAJE" -ge 40 ]; then
+    echo "RESULTADO: PRIMERA PARTE CASI COMPLETA"
+else
+    echo "RESULTADO: PRIMERA PARTE REQUIERE CORRECCIONES"
+fi
+
+echo "$LINEA"
+echo "SEGUNDA PARTE: VALIDACION VISUAL POR EL DOCENTE (50 puntos)"
+echo
+echo "Validaciones visuales sugeridas:"
+echo "- Dispositivos configurados"
+echo "- Cantidad de graficas"
+echo "- Graficas con datos visibles"
+echo "- Graph Trees organizados"
+echo "- Explicacion breve del funcionamiento"
+echo "$LINEA"
+
+exit 0
